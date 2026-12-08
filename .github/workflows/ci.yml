@@ -3,10 +3,12 @@ name: Python Application CI
 
 on:
   pull_request:
-    branches: [main]
+    branches:
+      - master
 
   push:
-    branches: [main]
+    branches:
+      - master
 
   workflow_dispatch:
 

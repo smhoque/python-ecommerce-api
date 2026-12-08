@@ -1,7 +1,6 @@
+from datetime import UTC, datetime
 
-from datetime import datetime, timezone
-
-from fastapi import FastAPI, HTTPException  # pyright: ignore[reportMissingImports]
+from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
 app = FastAPI(
@@ -37,7 +36,7 @@ def home():
 def health():
     return {
         "status": "healthy",
-        "timestamp": datetime.now(timezone.utc).isoformat()
+        "timestamp": datetime.now(UTC).isoformat()
     }
 
 

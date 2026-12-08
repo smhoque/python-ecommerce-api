@@ -60,7 +60,7 @@ jobs:
         run: pip install -r requirements-dev.txt
 
       - name: Run tests
-        run: pytest -v --junitxml=report.xml
+        run: python -m pytest -v --junitxml=report.xml
 
       - name: Upload test report
         if: always()

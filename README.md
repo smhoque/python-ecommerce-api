@@ -2,7 +2,7 @@
 
 This repository is a hands-on DevOps portfolio project for learning how to build, test, containerize, and deploy a Python API. The application is a FastAPI service with an in-memory product catalog.
 
-The repository demonstrates the application and CI portions of a production-style AWS deployment. The CD workflow, Terraform files, and Helm chart are currently placeholders and should be implemented as separate practice exercises.
+The project includes the FastAPI application, automated tests, Docker configuration, GitHub Actions CI and ECR publishing, Terraform for ECR and GitHub OIDC, and a Helm chart for Kubernetes.
 
 ## Learning Objectives
 
@@ -88,9 +88,9 @@ Current implementation status:
 | Unit tests | Implemented |
 | Dockerfile | Implemented |
 | GitHub Actions CI | Implemented |
-| CD workflow | Placeholder |
-| Terraform configuration | Placeholder |
-| Helm chart | Placeholder |
+| CD workflow | Publishes to ECR and updates the GitOps repository |
+| Terraform configuration | Implemented for ECR and GitHub OIDC |
+| Helm chart | Implemented |
 
 ## Technology Stack
 
@@ -108,42 +108,118 @@ Current implementation status:
 | Kubernetes | Amazon EKS |
 | Deployment | Helm |
 
-# Part 1: Run Locally
+# Part 1: Run the API Locally
 
-## 1. Clone and prepare the project
+Follow these steps to start the API on your computer. You do not need AWS, Docker, or Kubernetes to run the local version.
+
+### What you need
+
+- Python 3.12
+- A terminal (Terminal on macOS, PowerShell on Windows)
+- An internet connection for installing Python packages
+
+### Step 1: Open the project directory
+
+If you have not cloned the repository yet, clone it and move into the project:
 
 ```bash
 git clone <repository-url>
 cd python-ecommerce-api
-python3 -m venv venv
-source venv/bin/activate
+```
+
+Replace `<repository-url>` with the clone URL from your GitHub repository. If you already have the project open in your IDE, open a terminal with the project root as its working directory.
+
+Confirm you are in the correct directory. It should contain `app/`, `tests/`, and `requirements.txt`:
+
+```bash
+ls
+```
+
+### Step 2: Create a virtual environment
+
+The virtual environment keeps this project's Python packages separate from other projects.
+
+**macOS / Linux**
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+```
+
+**Windows PowerShell**
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+```
+
+After activation, your terminal prompt normally shows `(.venv)`.
+
+### Step 3: Install the project packages
+
+```bash
 python -m pip install --upgrade pip
-pip install -r requirements-dev.txt
+python -m pip install -r requirements-dev.txt
 ```
 
-Replace `<repository-url>` with the actual GitHub repository URL.
+The development requirements include the application packages and the tools used for tests and checks.
 
-## 2. Start the API
+### Step 4: Start the web server
+
+Run this command from the project root, with the virtual environment activated:
 
 ```bash
-uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-Verify the service:
+Leave this terminal open while using the API. `--reload` restarts the server when you edit application code.
+
+### Step 5: Open and try the API
+
+Open these URLs in your browser:
+
+- API status: http://127.0.0.1:8000/
+- Health check: http://127.0.0.1:8000/health
+- Interactive API page: http://127.0.0.1:8000/docs
+- Alternative API page: http://127.0.0.1:8000/redoc
+
+Or send requests from a second terminal:
 
 ```bash
-curl http://localhost:8000/
-curl http://localhost:8000/health
-curl http://localhost:8000/api/products
-curl http://localhost:8000/api/products/1
-curl -i http://localhost:8000/api/products/999
+curl http://127.0.0.1:8000/
+curl http://127.0.0.1:8000/health
+curl http://127.0.0.1:8000/api/products
+curl http://127.0.0.1:8000/api/products/1
+curl -i http://127.0.0.1:8000/api/products/999
 ```
 
-Stop the server with `Ctrl+C`.
+The last request returns `404` because product `999` does not exist.
 
-Open http://localhost:8000/docs to practice calling endpoints through Swagger UI.
+### Step 6: Stop the server
 
-## 3. Practice an API change
+Focus the terminal running Uvicorn and press **Ctrl+C**.
+
+### Run the API from PyCharm
+
+1. Open the repository folder in PyCharm.
+2. Open **Settings/Preferences → Project → Python Interpreter** and select the project's `.venv` interpreter. Create `.venv` using the commands above if it does not exist.
+3. Open **Run → Edit Configurations…** and add a **Python** configuration.
+4. Set **Module name** to `uvicorn`.
+5. Set **Parameters** to `app.main:app --reload --host 127.0.0.1 --port 8000`.
+6. Set **Working directory** to the repository root.
+7. Select the `.venv` interpreter, save, and click **Run**.
+8. Open http://127.0.0.1:8000/docs to try the endpoints.
+
+If you use the **Services** tool window, add or run this same Python configuration there. The Services window organizes run configurations; the Python configuration starts the API.
+
+### Troubleshooting local startup
+
+- **`No module named uvicorn`**: activate `.venv` and run `python -m pip install -r requirements-dev.txt`.
+- **`Address already in use`**: stop the other server using port `8000`, or change `--port 8000` to another port and use that port in the browser URL.
+- **`Could not import module "app.main"`**: check that your terminal's current directory is the repository root and that `app/main.py` exists.
+- **Browser cannot connect**: keep the Uvicorn terminal running and check that it reports startup complete.
+
+## Practice an API change
 
 Add a product or change an existing product in `app/main.py`, then restart the server and request the endpoint again.
 
@@ -343,7 +419,7 @@ Practice a failure by temporarily changing a test to expect the wrong status cod
 
 # Part 6: Prepare AWS Publishing
 
-The CD workflow is currently empty. Do not enable AWS publishing until the repository variables and IAM trust policy are configured.
+The CD workflow in `.github/workflows/cd.yml` publishes to ECR after successful CI or through manual workflow dispatch. Do not run AWS publishing until the repository variables and IAM trust policy are configured.
 
 ## 15. Create an ECR repository
 
@@ -412,36 +488,61 @@ In **Repository Settings > Secrets and variables > Actions**, add:
 | `AWS_ROLE_ARN` | `arn:aws:iam::123456789012:role/GitHubActionsECRRole` |
 | `AWS_REGION` | `us-west-2` |
 | `ECR_REPOSITORY` | `python-ecommerce-api` |
+| `GITOPS_REPOSITORY` | `smhoque/python-ecommerce-gitops` |
+| `GITOPS_BRANCH` | `main` (optional; defaults to `main`) |
 
-These values are configuration, not passwords.
+Also add the `GITOPS_TOKEN` Actions secret. It must be a fine-grained personal
+access token with **Contents: read and write** access to the GitOps repository.
+Keep the token scoped to that repository; do not store it as a variable.
+
+After a successful CI run, the CD workflow builds, scans, and pushes the image to
+ECR using the tested commit SHA as its immutable tag. It then updates
+`apps/ecommerce-api/values.yaml` in the GitOps repository with the ECR image
+repository and SHA, and pushes a deployment commit. Argo CD watches that
+repository and reconciles the change. Set `argocd/application.yaml`'s repository
+URL to the GitOps repository before installing the Argo CD Application.
 
 # Part 7: Practice AWS Deployment
 
-## 18. Implement the CD workflow
+## 18. Review the CD workflow
 
-The CD workflow should:
+The CD workflow in `.github/workflows/cd.yml`:
 
-1. Run after successful CI
-2. Request AWS credentials through OIDC
-3. Check out the exact tested commit
-4. Build the Docker image
-5. Scan it for CRITICAL and HIGH vulnerabilities
-6. Push an immutable image tag
-7. Record the resulting image digest
+1. Runs after successful CI or manual dispatch
+2. Requests AWS credentials through OIDC
+3. Checks out the exact tested commit
+4. Builds and scans the Docker image
+5. Publishes the image to ECR with the commit SHA as its tag
+6. Updates the GitOps Helm values and pushes a deployment commit
 
-CD should not run from unreviewed pull request code. It should publish only from a protected branch or a successful CI workflow.
+The workflow is limited to successful CI on `master` or an explicit manual
+dispatch. Protect the branch and review changes before merging.
 
 ## 19. Run infrastructure planning
 
-The `terraform/` directory is currently empty. Add Terraform configuration for the AWS resources required by the deployment.
+The Terraform configuration creates:
 
-Start by planning:
+- An immutable Amazon ECR repository
+- ECR image scanning and lifecycle cleanup
+- A GitHub Actions OIDC identity provider
+- A repository-and-branch restricted IAM role
+- A least-privilege ECR publishing policy
+
+Configure AWS credentials locally, then initialize and review the plan:
 
 ```bash
 terraform fmt -recursive
 terraform -chdir=terraform init
 terraform -chdir=terraform validate
 terraform -chdir=terraform plan
+```
+
+Set the GitHub repository and branch variables if they differ from the defaults:
+
+```bash
+terraform -chdir=terraform plan \
+  -var="github_repository=<github-user>/python-ecommerce-api" \
+  -var="github_branch=master"
 ```
 
 Review every resource, action, and cost before applying:
@@ -460,16 +561,19 @@ Never run destructive infrastructure commands against production.
 
 ## 20. Build a Helm deployment
 
-The `helm/` directory is currently empty. Add a chart that includes:
+The Helm chart includes a Deployment, ClusterIP Service, optional ServiceAccount,
+Horizontal Pod Autoscaler, rolling-update strategy, readiness and liveness probes,
+and CPU/memory requests and limits.
 
-- Deployment
-- ClusterIP Service
-- Horizontal Pod Autoscaler
-- Rolling-update strategy
-- Readiness and liveness probes
-- CPU and memory requests and limits
+Set the ECR image repository and tested commit tag before deployment:
 
-Use the `/health` endpoint for both probes.
+```bash
+helm upgrade --install ecommerce-api helm/ \
+  --namespace ecommerce \
+  --create-namespace \
+  --set image.repository="<account-id>.dkr.ecr.us-west-2.amazonaws.com/python-ecommerce-api" \
+  --set image.tag="<commit-sha>"
+```
 
 Validate the chart:
 
@@ -518,7 +622,8 @@ curl http://localhost:8000/api/products
 
 ## 22. Practice rollback
 
-For a GitOps deployment:
+For a GitOps deployment, the release workflow commits the tested image to the
+GitOps repository automatically. To roll back:
 
 1. Deploy a broken image through the release workflow.
 2. Observe a failed health check or pod rollout.

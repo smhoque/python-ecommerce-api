@@ -1,0 +1,10 @@
+The {{ .Chart.Name }} application has been deployed.
+
+To access it locally, run:
+
+  kubectl port-forward service/{{ include "python-ecommerce-api.fullname" . }} 8000:{{ .Values.service.port }} -n {{ .Release.Namespace }}
+
+Then open:
+
+  http://localhost:8000/health
+  http://localhost:8000/api/products

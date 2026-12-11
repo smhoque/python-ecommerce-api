@@ -1,0 +1,209 @@
+#name: Build and Publish to Amazon ECR
+#
+#on:
+#  workflow_run:
+#    workflows:
+#      - Python Application CI
+#    types:
+#      - completed
+#    branches:
+#      - master
+#
+#  workflow_dispatch:
+#
+#permissions:
+#  contents: read
+#
+#concurrency:
+#  group: ecommerce-ecr-publish
+#  cancel-in-progress: false
+#
+#env:
+#  AWS_REGION: ${{ vars.AWS_REGION }}
+#  AWS_ROLE_ARN: ${{ vars.AWS_ROLE_ARN }}
+#  ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY }}
+#  GITOPS_REPOSITORY: ${{ vars.GITOPS_REPOSITORY }}
+#  GITOPS_BRANCH: ${{ vars.GITOPS_BRANCH || 'main' }}
+#  IMAGE_TAG: ${{ github.event.workflow_run.head_sha || github.sha }}
+#
+#jobs:
+#  publish:
+#    name: Build, Scan and Publish
+#    runs-on: ubuntu-latest
+#
+#    if: >-
+#      github.event_name == 'workflow_dispatch' ||
+#      github.event.workflow_run.conclusion == 'success'
+#
+#    permissions:
+#      contents: read
+#      id-token: write
+#
+#    steps:
+#      - name: Checkout tested commit
+#        uses: actions/checkout@v6
+#        with:
+#          ref: ${{ env.IMAGE_TAG }}
+#
+#      - name: Validate deployment variables
+#        run: |
+#          test -n "$AWS_REGION" || {
+#            echo "Missing repository variable: AWS_REGION"
+#            exit 1
+#          }
+#          test -n "$AWS_ROLE_ARN" || {
+#            echo "Missing repository variable: AWS_ROLE_ARN"
+#            exit 1
+#          }
+#          test -n "$ECR_REPOSITORY" || {
+#            echo "Missing repository variable: ECR_REPOSITORY"
+#            exit 1
+#          }
+#          test -n "$GITOPS_REPOSITORY" || {
+#            echo "Missing repository variable: GITOPS_REPOSITORY"
+#            exit 1
+#          }
+#          test -n "$GITOPS_TOKEN" || {
+#            echo "Missing repository secret: GITOPS_TOKEN"
+#            exit 1
+#          }
+#          case "$GITOPS_REPOSITORY" in
+#            */*) ;;
+#            *)
+#              echo "GITOPS_REPOSITORY must use the owner/repository format"
+#              exit 1
+#              ;;
+#          esac
+#        env:
+#          GITOPS_TOKEN: ${{ secrets.GITOPS_TOKEN }}
+#
+#      - name: Configure AWS credentials
+#        uses: aws-actions/configure-aws-credentials@v6
+#        with:
+#          role-to-assume: ${{ env.AWS_ROLE_ARN }}
+#          aws-region: ${{ env.AWS_REGION }}
+#
+#      - name: Verify AWS identity
+#        run: aws sts get-caller-identity
+#
+#      - name: Log in to Amazon ECR
+#        id: ecr-login
+#        uses: aws-actions/amazon-ecr-login@v2
+#
+#      - name: Build container image
+#        env:
+#          IMAGE_URI: ${{ steps.ecr-login.outputs.registry }}/${{ env.ECR_REPOSITORY }}:${{ env.IMAGE_TAG }}
+#        run: docker build --tag "$IMAGE_URI" .
+#
+#      - name: Scan container image
+#        env:
+#          IMAGE_URI: ${{ steps.ecr-login.outputs.registry }}/${{ env.ECR_REPOSITORY }}:${{ env.IMAGE_TAG }}
+#        run: |
+#          docker run --rm \
+#            --volume /var/run/docker.sock:/var/run/docker.sock \
+#            aquasec/trivy:0.68.2 \
+#            image \
+#            --exit-code 1 \
+#            --ignore-unfixed \
+#            --vuln-type os,library \
+#            --severity CRITICAL,HIGH \
+#            "$IMAGE_URI"
+#
+#      - name: Push image to Amazon ECR
+#        env:
+#          IMAGE_URI: ${{ steps.ecr-login.outputs.registry }}/${{ env.ECR_REPOSITORY }}:${{ env.IMAGE_TAG }}
+#        run: docker push "$IMAGE_URI"
+#
+#      - name: Record published image
+#        id: published-image
+#        env:
+#          IMAGE_URI: ${{ steps.ecr-login.outputs.registry }}/${{ env.ECR_REPOSITORY }}:${{ env.IMAGE_TAG }}
+#        run: |
+#          IMAGE_DIGEST="$(
+#            aws ecr describe-images \
+#              --repository-name "$ECR_REPOSITORY" \
+#              --image-ids "imageTag=$IMAGE_TAG" \
+#              --query 'imageDetails[0].imageDigest' \
+#              --output text
+#          )"
+#
+#          test -n "$IMAGE_DIGEST" && test "$IMAGE_DIGEST" != "None"
+#
+#          echo "Published $IMAGE_URI"
+#          echo "Digest: $IMAGE_DIGEST"
+#          echo "image_uri=$IMAGE_URI" >> "$GITHUB_OUTPUT"
+#          echo "image_digest=$IMAGE_DIGEST" >> "$GITHUB_OUTPUT"
+#
+#      - name: Checkout GitOps repository
+#        uses: actions/checkout@v6
+#        with:
+#          repository: ${{ env.GITOPS_REPOSITORY }}
+#          ref: ${{ env.GITOPS_BRANCH }}
+#          token: ${{ secrets.GITOPS_TOKEN }}
+#          path: gitops
+#
+#      - name: Update GitOps image and commit
+#        env:
+#          IMAGE_REPOSITORY: ${{ steps.ecr-login.outputs.registry }}/${{ env.ECR_REPOSITORY }}
+#          IMAGE_TAG: ${{ env.IMAGE_TAG }}
+#          GITOPS_BRANCH: ${{ env.GITOPS_BRANCH }}
+#        run: |
+#          python - <<'PY'
+#          import json
+#          import os
+#          import re
+#          from pathlib import Path
+#
+#          values_path = Path("gitops/apps/ecommerce-api/values.yaml")
+#          if not values_path.is_file():
+#              raise FileNotFoundError(f"GitOps Helm values file not found: {values_path}")
+#
+#          image_tag = os.environ["IMAGE_TAG"]
+#          if not re.fullmatch(r"[0-9a-f]{40}", image_tag):
+#              raise ValueError(f"Expected a full lowercase commit SHA for IMAGE_TAG: {image_tag}")
+#
+#          lines = values_path.read_text().splitlines()
+#          image_blocks = [index for index, line in enumerate(lines) if line == "image:"]
+#          if len(image_blocks) != 1:
+#              raise ValueError(f"Expected exactly one top-level image block in {values_path}")
+#
+#          image_start = image_blocks[0]
+#          image_end = next(
+#              (
+#                  index
+#                  for index in range(image_start + 1, len(lines))
+#                  if lines[index] and not lines[index][0].isspace() and not lines[index].startswith("#")
+#              ),
+#              len(lines),
+#          )
+#          fields = {}
+#          for field in ("repository", "tag"):
+#              matches = [
+#                  (index, re.match(rf"^([ \t]+{field}:\s*).*$", lines[index]))
+#                  for index in range(image_start + 1, image_end)
+#              ]
+#              matches = [(index, match) for index, match in matches if match]
+#              if len(matches) != 1:
+#                  raise ValueError(f"Expected exactly one image.{field} value in {values_path}")
+#              fields[field] = matches[0]
+#
+#          replacements = {
+#              "repository": os.environ["IMAGE_REPOSITORY"],
+#              "tag": image_tag,
+#          }
+#          for field, (index, match) in fields.items():
+#              lines[index] = match.group(1) + json.dumps(replacements[field])
+#
+#          values_path.write_text("\n".join(lines) + "\n")
+#          PY
+#
+#          git -C gitops config user.name "github-actions[bot]"
+#          git -C gitops config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+#          git -C gitops add apps/ecommerce-api/values.yaml
+#          if git -C gitops diff --cached --quiet; then
+#            echo "GitOps image already matches $IMAGE_REPOSITORY:$IMAGE_TAG"
+#          else
+#            git -C gitops commit -m "Deploy ecommerce-api $IMAGE_TAG"
+#            git -C gitops push origin "HEAD:$GITOPS_BRANCH"
+#
+#          fi
